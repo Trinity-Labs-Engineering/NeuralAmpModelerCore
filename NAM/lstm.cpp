@@ -26,6 +26,19 @@ nam::lstm::LSTMCell::LSTMCell(const int input_size, const int hidden_size, std::
     this->_xh[i + h_offset] = *(weights++);
   for (int i = 0; i < hidden_size; i++)
     this->_c[i] = *(weights++);
+
+  this->_initial_hidden_state = this->_xh.tail(hidden_size);
+  this->_initial_cell_state = this->_c;
+  this->_xh.head(input_size).setZero();
+  this->_ifgo.setZero();
+}
+
+void nam::lstm::LSTMCell::ResetState()
+{
+  this->_xh.head(this->_get_input_size()).setZero();
+  this->_xh.tail(this->_get_hidden_size()) = this->_initial_hidden_state;
+  this->_ifgo.setZero();
+  this->_c = this->_initial_cell_state;
 }
 
 void nam::lstm::LSTMCell::process_(const Eigen::VectorXf& x)
@@ -96,6 +109,15 @@ nam::lstm::LSTM::LSTM(const int in_channels, const int out_channels, const int n
   }
 
   assert(it == weights.end());
+}
+
+void nam::lstm::LSTM::Reset(const double sampleRate, const int maxBufferSize)
+{
+  DSP::Reset(sampleRate, maxBufferSize);
+  for (auto& layer : this->_layers)
+    layer.ResetState();
+  this->_input.setZero();
+  this->_output.setZero();
 }
 
 void nam::lstm::LSTM::process(NAM_SAMPLE** input, NAM_SAMPLE** output, const int num_frames)

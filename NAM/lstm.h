@@ -27,6 +27,9 @@ public:
   /// \return Hidden state vector
   Eigen::VectorXf get_hidden_state() const { return this->_xh(Eigen::placeholders::lastN(this->_get_hidden_size())); };
 
+  /// \brief Restore the trained initial hidden and cell state
+  void ResetState();
+
   /// \brief Process a single input vector
   /// \param x Input vector
   void process_(const Eigen::VectorXf& x);
@@ -46,6 +49,10 @@ private:
 
   // Cell state
   Eigen::VectorXf _c;
+
+  // Trained initial recurrent state, restored when a cached model is reset.
+  Eigen::VectorXf _initial_hidden_state;
+  Eigen::VectorXf _initial_cell_state;
 
   long _get_hidden_size() const { return this->_b.size() / 4; };
   long _get_input_size() const { return this->_xh.size() - this->_get_hidden_size(); };
@@ -71,6 +78,11 @@ public:
 
   /// \brief Destructor
   ~LSTM() = default;
+
+  /// \brief Reset the model without prewarming it
+  /// \param sampleRate Current sample rate
+  /// \param maxBufferSize Maximum buffer size to process
+  void Reset(const double sampleRate, const int maxBufferSize) override;
 
   /// \brief Process audio frames
   /// \param input Input audio buffers

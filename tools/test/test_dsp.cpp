@@ -5,12 +5,36 @@
 
 namespace test_dsp
 {
+class PrewarmCountingDSP : public nam::DSP
+{
+public:
+  PrewarmCountingDSP()
+  : DSP(1, 1, 48000.0)
+  {
+  }
+
+  void prewarm() override { prewarm_count++; }
+
+  int prewarm_count = 0;
+};
+
 // Simplest test: can I construct something!
 void test_construct()
 {
   const int in_channels = 1;
   const int out_channels = 1;
   nam::DSP myDsp(in_channels, out_channels, 48000.0);
+}
+
+void test_reset_and_prewarm_are_distinct()
+{
+  PrewarmCountingDSP dsp;
+
+  dsp.Reset(48000.0, 128);
+  assert(dsp.prewarm_count == 0);
+
+  dsp.ResetAndPrewarm(48000.0, 128);
+  assert(dsp.prewarm_count == 1);
 }
 
 void test_channels()

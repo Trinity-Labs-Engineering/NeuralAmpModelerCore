@@ -77,6 +77,7 @@ int main()
   test_activations::TestTypedActivationConfig::test_unknown_activation_throws();
 
   test_dsp::test_construct();
+  test_dsp::test_reset_and_prewarm_are_distinct();
   test_dsp::test_get_input_level();
   test_dsp::test_get_output_level();
   test_dsp::test_has_input_level();
@@ -217,6 +218,7 @@ int main()
   test_lstm::test_lstm_zero_input();
   test_lstm::test_lstm_different_buffer_sizes();
   test_lstm::test_lstm_prewarm();
+  test_lstm::test_lstm_reset_restores_initial_state();
   test_lstm::test_lstm_multiple_calls();
   test_lstm::test_lstm_multichannel();
   test_lstm::test_lstm_large_hidden_size();
@@ -294,6 +296,7 @@ int main()
   test_container::test_container_load_from_file();
   test_container::test_container_default_is_max_size();
   test_container::test_container_reset_only_resets_active_submodel();
+  test_container::test_container_reset_clears_cached_wavenet_history();
   test_container::test_container_switch_resets_before_activation();
 
   // Render --slim tests
