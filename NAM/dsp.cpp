@@ -97,8 +97,6 @@ void nam::DSP::Reset(const double sampleRate, const int maxBufferSize)
   mExternalSampleRate = sampleRate;
   mHaveExternalSampleRate = true;
   SetMaxBufferSize(maxBufferSize);
-
-  prewarm();
 }
 
 void nam::DSP::SetLoudness(const double loudness)
@@ -112,22 +110,22 @@ void nam::DSP::SetMaxBufferSize(const int maxBufferSize)
   mMaxBufferSize = maxBufferSize;
 }
 
-double nam::DSP::GetInputLevel()
+double nam::DSP::GetInputLevel() const
 {
   return mInputLevel.level;
 }
 
-double nam::DSP::GetOutputLevel()
+double nam::DSP::GetOutputLevel() const
 {
   return mOutputLevel.level;
 }
 
-bool nam::DSP::HasInputLevel()
+bool nam::DSP::HasInputLevel() const
 {
   return mInputLevel.haveLevel;
 }
 
-bool nam::DSP::HasOutputLevel()
+bool nam::DSP::HasOutputLevel() const
 {
   return mOutputLevel.haveLevel;
 }

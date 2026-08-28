@@ -49,6 +49,42 @@ ContainerModel::ContainerModel(std::vector<Submodel> submodels, const double exp
   _active_index = _submodels.size() - 1;
 }
 
+const DSP& ContainerModel::_active_model() const
+{
+  const size_t active_index = _active_index.load(std::memory_order_acquire);
+  return *_submodels[active_index].model;
+}
+
+bool ContainerModel::HasInputLevel() const
+{
+  return DSP::HasInputLevel() || _active_model().HasInputLevel();
+}
+
+double ContainerModel::GetInputLevel() const
+{
+  return DSP::HasInputLevel() ? DSP::GetInputLevel() : _active_model().GetInputLevel();
+}
+
+bool ContainerModel::HasLoudness() const
+{
+  return DSP::HasLoudness() || _active_model().HasLoudness();
+}
+
+double ContainerModel::GetLoudness() const
+{
+  return DSP::HasLoudness() ? DSP::GetLoudness() : _active_model().GetLoudness();
+}
+
+bool ContainerModel::HasOutputLevel() const
+{
+  return DSP::HasOutputLevel() || _active_model().HasOutputLevel();
+}
+
+double ContainerModel::GetOutputLevel() const
+{
+  return DSP::HasOutputLevel() ? DSP::GetOutputLevel() : _active_model().GetOutputLevel();
+}
+
 void ContainerModel::process(NAM_SAMPLE** input, NAM_SAMPLE** output, const int num_frames)
 {
   const size_t active_index = _active_index.load(std::memory_order_acquire);
@@ -65,8 +101,7 @@ void ContainerModel::Reset(const double sampleRate, const int maxBufferSize)
 {
   std::lock_guard<std::mutex> lock(_slim_set_mutex);
 
-  // Update this container's reset state without dispatching through DSP::Reset(),
-  // which would prewarm the active child before the child receives these settings.
+  // Keep the container's reset state in sync before resetting the active child.
   mExternalSampleRate = sampleRate;
   mHaveExternalSampleRate = true;
   SetMaxBufferSize(maxBufferSize);
@@ -129,7 +164,10 @@ std::unique_ptr<DSP> ContainerConfig::create(std::vector<float> weights, double 
     const auto& model_json = entry.at("model");
 
     // Each submodel is a full NAM model spec (has architecture, config, weights, etc.)
-    auto dsp = get_dsp(model_json);
+    // The container prewarms only its active child. Warming every nested model
+    // here makes loading scale with every available size, even though the host
+    // may never select most of them.
+    auto dsp = get_dsp(model_json, PrewarmMode::SKIP);
 
     submodels.push_back({max_val, std::move(dsp)});
   }

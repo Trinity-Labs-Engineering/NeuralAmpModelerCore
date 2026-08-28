@@ -31,6 +31,7 @@
 #include "test/test_noncontiguous_blocks.cpp"
 #include "test/test_extensible.cpp"
 #include "test/test_container.cpp"
+#include "test/test_calibration.cpp"
 #include "test/test_render_slim.cpp"
 #include "test/test_slimmable_wavenet.cpp"
 #include "test/test_a2_fast.cpp"
@@ -266,15 +267,24 @@ int main()
   test_noncontiguous_blocks::test_gating_toprows_matches_contiguous();
   test_noncontiguous_blocks::test_blending_output_toprows();
 
+  test_get_dsp::test_explicit_skip_avoids_construction_prewarm();
   test_get_dsp::test_gets_input_level();
   test_get_dsp::test_gets_output_level();
   test_get_dsp::test_null_input_level();
   test_get_dsp::test_null_output_level();
   test_get_dsp::test_version_patch_one_beyond_supported();
-  test_get_dsp::test_version_minor_one_beyond_supported();
+  test_get_dsp::test_version_minor_one_beyond_supported_is_partial();
+  test_get_dsp::test_latest_partially_supported_version_loads();
+  test_get_dsp::test_version_beyond_partial_support_throws();
   test_get_dsp::test_version_too_early();
   test_get_dsp::test_is_version_supported_core_behavior();
   test_get_dsp::test_register_custom_version_support_checker();
+
+  test_calibration::test_calculates_input_and_output_trims();
+  test_calibration::test_missing_metadata_is_a_noop();
+  test_calibration::test_partial_metadata_is_applied_independently();
+  test_calibration::test_non_finite_metadata_is_ignored();
+  test_calibration::test_non_finite_reference_throws();
 
   // Finally, some end-to-end tests.
   test_get_dsp::test_load_and_process_nam_files();
@@ -294,6 +304,9 @@ int main()
   test_container::test_container_load_from_file();
   test_container::test_container_default_is_max_size();
   test_container::test_container_reset_only_resets_active_submodel();
+  test_container::test_container_reset_and_prewarm_only_warms_active_submodel();
+  test_container::test_container_exposes_active_submodel_metadata();
+  test_container::test_container_reports_missing_active_submodel_metadata();
   test_container::test_container_switch_resets_before_activation();
 
   // Render --slim tests

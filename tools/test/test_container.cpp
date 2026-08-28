@@ -410,9 +410,75 @@ void test_container_reset_only_resets_active_submodel()
   assert(small->prewarm_count == 0);
 
   assert(large->reset_count == 1);
-  assert(large->prewarm_count == 1);
+  assert(large->prewarm_count == 0);
   assert(large->reset_sample_rate == 44100.0);
   assert(large->reset_buffer_size == 128);
+}
+
+void test_container_reset_and_prewarm_only_warms_active_submodel()
+{
+  CountingDSP* small = nullptr;
+  CountingDSP* large = nullptr;
+  auto dsp = build_counting_container(small, large);
+
+  dsp->ResetAndPrewarm(44100.0, 128);
+
+  assert(small->reset_count == 0);
+  assert(small->prewarm_count == 0);
+  assert(large->reset_count == 1);
+  assert(large->prewarm_count == 1);
+}
+
+void test_container_exposes_active_submodel_metadata()
+{
+  CountingDSP* small = nullptr;
+  CountingDSP* large = nullptr;
+  auto dsp = build_counting_container(small, large);
+
+  small->SetInputLevel(18.3);
+  small->SetOutputLevel(12.3);
+  small->SetLoudness(-37.84);
+  large->SetInputLevel(8.25);
+  large->SetOutputLevel(4.0);
+  large->SetLoudness(-25.5);
+
+  // Containers default to their largest child.
+  assert(dsp->HasInputLevel());
+  assert(dsp->HasOutputLevel());
+  assert(dsp->HasLoudness());
+  assert(std::abs(dsp->GetInputLevel() - 8.25) < 1e-6);
+  assert(std::abs(dsp->GetOutputLevel() - 4.0) < 1e-6);
+  assert(std::abs(dsp->GetLoudness() - -25.5) < 1e-6);
+
+  auto* slimmable = dynamic_cast<nam::SlimmableModel*>(dsp.get());
+  assert(slimmable != nullptr);
+  slimmable->SetSlimmableSize(0.0);
+
+  assert(std::abs(dsp->GetInputLevel() - 18.3) < 1e-6);
+  assert(std::abs(dsp->GetOutputLevel() - 12.3) < 1e-6);
+  assert(std::abs(dsp->GetLoudness() - -37.84) < 1e-6);
+}
+
+void test_container_reports_missing_active_submodel_metadata()
+{
+  CountingDSP* small = nullptr;
+  CountingDSP* large = nullptr;
+  auto dsp = build_counting_container(small, large);
+
+  large->SetInputLevel(8.25);
+  large->SetOutputLevel(4.0);
+  large->SetLoudness(-25.5);
+  assert(dsp->HasInputLevel());
+  assert(dsp->HasOutputLevel());
+  assert(dsp->HasLoudness());
+
+  auto* slimmable = dynamic_cast<nam::SlimmableModel*>(dsp.get());
+  assert(slimmable != nullptr);
+  slimmable->SetSlimmableSize(0.0);
+
+  assert(!dsp->HasInputLevel());
+  assert(!dsp->HasOutputLevel());
+  assert(!dsp->HasLoudness());
 }
 
 void test_container_switch_resets_before_activation()

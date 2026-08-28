@@ -106,13 +106,14 @@ struct ConfigParserHelper
 /// \brief Construct a DSP object from a typed config, weights, and metadata
 ///
 /// This is the single construction path used by both JSON and binary loaders.
-/// Handles construction, metadata application, and prewarm.
+/// Handles construction, metadata application, and optional prewarm.
 /// \param config Architecture-specific configuration (abstract base)
 /// \param weights Model weights (taken by value to allow move for WaveNet)
 /// \param metadata Model metadata (version, sample rate, loudness, levels)
+/// \param prewarm Whether to settle the model immediately after construction
 /// \return Unique pointer to a DSP object
 std::unique_ptr<DSP> create_dsp(std::unique_ptr<ModelConfig> config, std::vector<float> weights,
-                                const ModelMetadata& metadata);
+                                const ModelMetadata& metadata, bool prewarm);
 
 /// \brief Parse a ModelConfig from a JSON architecture name and config block
 /// \param architecture Architecture name string (e.g., "WaveNet", "LSTM")

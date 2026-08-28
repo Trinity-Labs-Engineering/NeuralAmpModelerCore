@@ -15,6 +15,15 @@ enum class Supported
   YES = 2
 };
 
+/// \brief Select whether get_dsp() settles model state during construction.
+/// Hosts that immediately call ResetAndPrewarm() should use SKIP to avoid doing
+/// the expensive warm-up twice.
+enum class PrewarmMode
+{
+  SKIP,
+  PREWARM
+};
+
 class IVersionSupportChecker
 {
 public:
@@ -63,6 +72,7 @@ Supported is_version_supported(const std::string version);
 void verify_config_version(const std::string versionStr);
 
 const std::string LATEST_FULLY_SUPPORTED_NAM_FILE_VERSION = "0.7.0";
+const std::string LATEST_PARTIALLY_SUPPORTED_NAM_FILE_VERSION = "0.10.0";
 const std::string EARLIEST_SUPPORTED_NAM_FILE_VERSION = "0.5.0";
 
 /// \brief Get NAM from a .nam file at the provided location
@@ -70,10 +80,16 @@ const std::string EARLIEST_SUPPORTED_NAM_FILE_VERSION = "0.5.0";
 /// \return Unique pointer to a DSP object
 std::unique_ptr<DSP> get_dsp(const std::filesystem::path config_filename);
 
+/// \brief Get NAM from a file with explicit prewarm behavior.
+std::unique_ptr<DSP> get_dsp(const std::filesystem::path config_filename, PrewarmMode prewarm_mode);
+
 /// \brief Get NAM from a provided configuration struct
 /// \param conf DSP data structure containing model configuration and weights
 /// \return Unique pointer to a DSP object
 std::unique_ptr<DSP> get_dsp(dspData& conf);
+
+/// \brief Get NAM from configuration data with explicit prewarm behavior.
+std::unique_ptr<DSP> get_dsp(dspData& conf, PrewarmMode prewarm_mode);
 
 /// \brief Get NAM from a .nam file and store its configuration
 ///
@@ -93,6 +109,9 @@ std::unique_ptr<DSP> get_dsp(const nlohmann::json& config, dspData& returnedConf
 /// \param config JSON configuration object
 /// \return Unique pointer to a DSP object
 std::unique_ptr<DSP> get_dsp(const nlohmann::json& config);
+
+/// \brief Get NAM from JSON with explicit prewarm behavior.
+std::unique_ptr<DSP> get_dsp(const nlohmann::json& config, PrewarmMode prewarm_mode);
 
 /// \brief Get sample rate from a .nam file
 /// \param j JSON object from the .nam file

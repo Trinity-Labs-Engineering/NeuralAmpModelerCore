@@ -27,11 +27,12 @@ public:
 
     const Version parsed = ParseVersion(version);
     const Version latest = ParseVersion(LATEST_FULLY_SUPPORTED_NAM_FILE_VERSION);
+    const Version latest_partial = ParseVersion(LATEST_PARTIALLY_SUPPORTED_NAM_FILE_VERSION);
     const Version earliest = ParseVersion(EARLIEST_SUPPORTED_NAM_FILE_VERSION);
 
     if (parsed < earliest)
       return Supported::NO;
-    if (parsed.major > latest.major || parsed.minor > latest.minor)
+    if (parsed.major != latest.major || latest_partial < parsed)
       return Supported::NO;
     if (latest < parsed)
       return Supported::PARTIAL;
@@ -141,14 +142,46 @@ std::vector<float> GetWeights(nlohmann::json const& j)
 
 std::unique_ptr<DSP> get_dsp(const std::filesystem::path config_filename)
 {
-  dspData temp;
-  return get_dsp(config_filename, temp);
+  return get_dsp(config_filename, PrewarmMode::PREWARM);
 }
 
 std::unique_ptr<DSP> get_dsp(const nlohmann::json& config)
 {
+  return get_dsp(config, PrewarmMode::PREWARM);
+}
+
+namespace
+{
+
+void parse_dsp_data(const nlohmann::json& config, dspData& returnedConfig)
+{
+  returnedConfig.version = config["version"].get<std::string>();
+  returnedConfig.architecture = config["architecture"].get<std::string>();
+  returnedConfig.config = config["config"];
+  returnedConfig.metadata = config.value("metadata", nlohmann::json());
+  returnedConfig.weights = GetWeights(config);
+  returnedConfig.expected_sample_rate = nam::get_sample_rate_from_nam_file(config);
+}
+
+} // anonymous namespace
+
+std::unique_ptr<DSP> get_dsp(const std::filesystem::path config_filename, const PrewarmMode prewarm_mode)
+{
   dspData temp;
-  return get_dsp(config, temp);
+  if (!std::filesystem::exists(config_filename))
+    throw std::runtime_error("Config file doesn't exist!\n");
+  std::ifstream i(config_filename);
+  nlohmann::json j;
+  i >> j;
+  parse_dsp_data(j, temp);
+  return get_dsp(temp, prewarm_mode);
+}
+
+std::unique_ptr<DSP> get_dsp(const nlohmann::json& config, const PrewarmMode prewarm_mode)
+{
+  dspData temp;
+  parse_dsp_data(config, temp);
+  return get_dsp(temp, prewarm_mode);
 }
 
 std::unique_ptr<DSP> get_dsp(const std::filesystem::path config_filename, dspData& returnedConfig)
@@ -158,7 +191,7 @@ std::unique_ptr<DSP> get_dsp(const std::filesystem::path config_filename, dspDat
   std::ifstream i(config_filename);
   nlohmann::json j;
   i >> j;
-  get_dsp(j, returnedConfig);
+  parse_dsp_data(j, returnedConfig);
 
   /*Copy to a new dsp_config object for get_dsp below,
    since not sure if weights actually get modified as being non-const references on some
@@ -166,24 +199,12 @@ std::unique_ptr<DSP> get_dsp(const std::filesystem::path config_filename, dspDat
    We need to return unmodified version of dsp_config via returnedConfig.*/
   dspData conf = returnedConfig;
 
-  return get_dsp(conf);
+  return get_dsp(conf, PrewarmMode::PREWARM);
 }
 
 std::unique_ptr<DSP> get_dsp(const nlohmann::json& config, dspData& returnedConfig)
 {
-  verify_config_version(config["version"].get<std::string>());
-
-  auto architecture = config["architecture"];
-  nlohmann::json config_json = config["config"];
-  std::vector<float> weights = GetWeights(config);
-
-  // Assign values to returnedConfig
-  returnedConfig.version = config["version"].get<std::string>();
-  returnedConfig.architecture = config["architecture"].get<std::string>();
-  returnedConfig.config = config_json;
-  returnedConfig.metadata = config.value("metadata", nlohmann::json());
-  returnedConfig.weights = weights;
-  returnedConfig.expected_sample_rate = nam::get_sample_rate_from_nam_file(config);
+  parse_dsp_data(config, returnedConfig);
 
   /*Copy to a new dsp_config object for get_dsp below,
    since not sure if weights actually get modified as being non-const references on some
@@ -191,7 +212,7 @@ std::unique_ptr<DSP> get_dsp(const nlohmann::json& config, dspData& returnedConf
    We need to return unmodified version of dsp_config via returnedConfig.*/
   dspData conf = returnedConfig;
 
-  return get_dsp(conf);
+  return get_dsp(conf, PrewarmMode::PREWARM);
 }
 
 // =============================================================================
@@ -220,13 +241,12 @@ void apply_metadata(DSP& dsp, const ModelMetadata& metadata)
 } // anonymous namespace
 
 std::unique_ptr<DSP> create_dsp(std::unique_ptr<ModelConfig> config, std::vector<float> weights,
-                                const ModelMetadata& metadata)
+                                const ModelMetadata& metadata, const bool prewarm)
 {
   auto out = config->create(std::move(weights), metadata.sample_rate);
   apply_metadata(*out, metadata);
-  // "pre-warm" the model to settle initial conditions
-  // Can this be removed now that it's part of Reset()?
-  out->prewarm();
+  if (prewarm)
+    out->prewarm();
   return out;
 }
 
@@ -235,6 +255,11 @@ std::unique_ptr<DSP> create_dsp(std::unique_ptr<ModelConfig> config, std::vector
 // =============================================================================
 
 std::unique_ptr<DSP> get_dsp(dspData& conf)
+{
+  return get_dsp(conf, PrewarmMode::PREWARM);
+}
+
+std::unique_ptr<DSP> get_dsp(dspData& conf, const PrewarmMode prewarm_mode)
 {
   verify_config_version(conf.version);
 
@@ -256,7 +281,8 @@ std::unique_ptr<DSP> get_dsp(dspData& conf)
   }
 
   auto model_config = ConfigParserRegistry::instance().parse(conf.architecture, conf.config, conf.expected_sample_rate);
-  return create_dsp(std::move(model_config), std::move(conf.weights), metadata);
+  return create_dsp(std::move(model_config), std::move(conf.weights), metadata,
+                    prewarm_mode == PrewarmMode::PREWARM);
 }
 
 double get_sample_rate_from_nam_file(const nlohmann::json& j)

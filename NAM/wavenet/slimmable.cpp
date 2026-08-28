@@ -465,10 +465,16 @@ void SlimmableWavenet::process(NAM_SAMPLE** input, NAM_SAMPLE** output, const in
 
 void SlimmableWavenet::prewarm()
 {
-  if (_active_model)
-    _active_model->prewarm();
   if (auto pending = _pending_load_acquire())
+  {
+    // The pending graph replaces the active graph on the next process call.
+    // Warming both here adds a full discarded warm-up whenever size changes.
     pending->model->prewarm();
+  }
+  else if (_active_model)
+  {
+    _active_model->prewarm();
+  }
 }
 
 void SlimmableWavenet::Reset(const double sampleRate, const int maxBufferSize)

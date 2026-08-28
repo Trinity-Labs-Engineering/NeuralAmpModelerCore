@@ -38,6 +38,12 @@ public:
   void prewarm() override;
   void Reset(const double sampleRate, const int maxBufferSize) override;
   void SetSlimmableSize(const double val) override;
+  double GetInputLevel() const override;
+  double GetLoudness() const override;
+  double GetOutputLevel() const override;
+  bool HasInputLevel() const override;
+  bool HasLoudness() const override;
+  bool HasOutputLevel() const override;
 
 protected:
   int PrewarmSamples() override { return 0; }
@@ -46,6 +52,8 @@ private:
   std::vector<Submodel> _submodels;
   std::atomic<size_t> _active_index{0};
   std::mutex _slim_set_mutex;
+
+  const DSP& _active_model() const;
 };
 
 // Config / registration

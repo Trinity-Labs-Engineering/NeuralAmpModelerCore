@@ -10,9 +10,65 @@
 #include "json.hpp"
 
 #include "NAM/get_dsp.h"
+#include "NAM/model_config.h"
 
 namespace test_get_dsp
 {
+class PrewarmProbeDSP : public nam::DSP
+{
+public:
+  PrewarmProbeDSP()
+  : DSP(1, 1, 48000.0)
+  {
+  }
+
+  void prewarm() override { prewarm_count++; }
+
+  int prewarm_count = 0;
+};
+
+class PrewarmProbeConfig : public nam::ModelConfig
+{
+public:
+  std::unique_ptr<nam::DSP> create(std::vector<float> weights, double sampleRate) override
+  {
+    (void)weights;
+    (void)sampleRate;
+    return std::make_unique<PrewarmProbeDSP>();
+  }
+};
+
+void register_prewarm_probe_parser()
+{
+  auto& registry = nam::ConfigParserRegistry::instance();
+  if (!registry.has("PrewarmProbe"))
+  {
+    registry.registerParser("PrewarmProbe", [](const nlohmann::json&, double) {
+      return std::make_unique<PrewarmProbeConfig>();
+    });
+  }
+}
+
+void test_explicit_skip_avoids_construction_prewarm()
+{
+  register_prewarm_probe_parser();
+  nlohmann::json config{{"version", "0.7.0"},
+                        {"architecture", "PrewarmProbe"},
+                        {"config", nlohmann::json::object()},
+                        {"weights", nlohmann::json::array()},
+                        {"sample_rate", 48000}};
+
+  auto skipped = nam::get_dsp(config, nam::PrewarmMode::SKIP);
+  auto* skipped_probe = dynamic_cast<PrewarmProbeDSP*>(skipped.get());
+  assert(skipped_probe != nullptr);
+  assert(skipped_probe->prewarm_count == 0);
+
+  auto warmed = nam::get_dsp(config, nam::PrewarmMode::PREWARM);
+  auto* warmed_probe = dynamic_cast<PrewarmProbeDSP*>(warmed.get());
+  assert(warmed_probe != nullptr);
+  assert(warmed_probe->prewarm_count == 1);
+}
+
 // Config
 const std::string basicConfigStr =
   R"({"version": "0.5.4", "metadata": {"date": {"year": 2024, "month": 10, "day": 9, "hour": 18, "minute": 44, "second": 41}, "loudness": -37.8406867980957, "gain": 0.13508800804658277, "name": "Test LSTM", "modeled_by": "Steve", "gear_type": "amp", "gear_make": "Darkglass Electronics", "gear_model": "Microtubes 900 v2", "tone_type": "clean", "input_level_dbu": 18.3, "output_level_dbu": 12.3, "training": {"settings": {"ignore_checks": false}, "data": {"latency": {"manual": null, "calibration": {"algorithm_version": 1, "delays": [-16], "safety_factor": 1, "recommended": -17, "warnings": {"matches_lookahead": false, "disagreement_too_high": false}}}, "checks": {"version": 3, "passed": true}}, "validation_esr": null}}, "architecture": "LSTM", "config": {"input_size": 1, "hidden_size": 3, "num_layers": 1}, "weights": [-0.21677088737487793, -0.6683622002601624, -0.2560940980911255, -0.3588429093360901, 0.17952610552310944, 0.19445613026618958, -0.01662646047770977, 0.5353694558143616, -0.2536540627479553, -0.5132213234901428, -0.020476307719945908, 0.08592455089092255, -0.6891753673553467, 0.3627359867095947, 0.008421811275184155, 0.3113192617893219, 0.14251480996608734, 0.07989779114723206, -0.18211324512958527, 0.7118963003158569, 0.41084015369415283, -0.6571938395500183, -0.13214066624641418, -0.2698603868484497, 0.49387243390083313, -0.3491725027561188, 0.6353667974472046, -0.5005152225494385, 0.2052856683731079, -0.4301638901233673, -0.15770092606544495, -0.7181791067123413, 0.056290093809366226, -0.49049463868141174, 0.6623441576957703, 0.09029324352741241, 0.34005245566368103, 0.16416560113430023, 0.15520110726356506, -0.4155678153038025, -0.36928507685661316, 0.3211132884025574, -0.6769840121269226, -0.1575538069009781, 0.05268515646457672, -0.4191459119319916, 0.599330484867096, 0.21518059074878693, -4.246325492858887, -3.315647840499878, -4.328850746154785, 4.496089458465576, 5.015639305114746, 3.6492037773132324, 0.14431169629096985, -0.6633821725845337, 0.11673200130462646, -0.1418764889240265, -0.4897872805595398, -0.8689419031143188, -0.06714004278182983, -0.4450395107269287, -0.02142983116209507, -0.15136894583702087, -2.775207996368408, -0.08681213855743408, 0.05702732503414154, 0.670292317867279, 0.31442636251449585, 0.30793967843055725], "sample_rate": 48000})";
@@ -209,14 +265,49 @@ void test_version_patch_one_beyond_supported()
   std::cerr.rdbuf(originalCerr);
 }
 
-void test_version_minor_one_beyond_supported()
+void test_version_minor_one_beyond_supported_is_partial()
 {
   // Test that a .nam file with version one minor beyond the latest fully supported
-  // cannot be loaded
+  // can be loaded through the explicit partial-support window.
   nam::Version latestVersion = nam::ParseVersion(nam::LATEST_FULLY_SUPPORTED_NAM_FILE_VERSION);
   latestVersion.minor++;
   latestVersion.patch = 0; // Reset patch when incrementing minor
   const std::string configStr = createConfigWithVersion(latestVersion.toString());
+  nam::dspData config = _GetConfig(configStr);
+
+  std::streambuf* originalCerr = std::cerr.rdbuf();
+  std::ostringstream nullStream;
+  std::cerr.rdbuf(nullStream.rdbuf());
+
+  std::unique_ptr<nam::DSP> dsp = get_dsp(config);
+  assert(dsp != nullptr);
+
+  std::cerr.rdbuf(originalCerr);
+}
+
+void test_latest_partially_supported_version_loads()
+{
+  const std::string configStr = createConfigWithVersion(nam::LATEST_PARTIALLY_SUPPORTED_NAM_FILE_VERSION);
+  nam::dspData config = _GetConfig(configStr);
+
+  std::streambuf* originalCerr = std::cerr.rdbuf();
+  std::ostringstream nullStream;
+  std::cerr.rdbuf(nullStream.rdbuf());
+
+  std::unique_ptr<nam::DSP> dsp = get_dsp(config);
+  assert(dsp != nullptr);
+  assert(dsp->HasInputLevel());
+  assert(dsp->HasOutputLevel());
+
+  std::cerr.rdbuf(originalCerr);
+}
+
+void test_version_beyond_partial_support_throws()
+{
+  nam::Version latestPartial = nam::ParseVersion(nam::LATEST_PARTIALLY_SUPPORTED_NAM_FILE_VERSION);
+  latestPartial.minor++;
+  latestPartial.patch = 0;
+  const std::string configStr = createConfigWithVersion(latestPartial.toString());
   nam::dspData config = _GetConfig(configStr);
 
   bool threw = false;
@@ -262,7 +353,14 @@ void test_is_version_supported_core_behavior()
   nam::Version minorBeyondLatest = nam::ParseVersion(nam::LATEST_FULLY_SUPPORTED_NAM_FILE_VERSION);
   minorBeyondLatest.minor++;
   minorBeyondLatest.patch = 0;
-  assert(nam::is_version_supported(minorBeyondLatest.toString()) == nam::Supported::NO);
+  assert(nam::is_version_supported(minorBeyondLatest.toString()) == nam::Supported::PARTIAL);
+
+  assert(nam::is_version_supported(nam::LATEST_PARTIALLY_SUPPORTED_NAM_FILE_VERSION) == nam::Supported::PARTIAL);
+
+  nam::Version beyondPartial = nam::ParseVersion(nam::LATEST_PARTIALLY_SUPPORTED_NAM_FILE_VERSION);
+  beyondPartial.minor++;
+  beyondPartial.patch = 0;
+  assert(nam::is_version_supported(beyondPartial.toString()) == nam::Supported::NO);
 }
 
 void test_register_custom_version_support_checker()
