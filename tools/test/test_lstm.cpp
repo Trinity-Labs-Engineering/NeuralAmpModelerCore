@@ -236,6 +236,49 @@ void test_lstm_prewarm()
   }
 }
 
+// Test that the cheap cached-model reset clears recurrent state without prewarming.
+void test_lstm_reset_restores_initial_state()
+{
+  const int in_channels = 1;
+  const int out_channels = 1;
+  const int num_layers = 2;
+  const int input_size = 1;
+  const int hidden_size = 4;
+  const double expected_sample_rate = 48000.0;
+  const int num_frames = 64;
+
+  std::vector<float> cached_weights = create_lstm_weights(num_layers, input_size, hidden_size, out_channels);
+  std::vector<float> fresh_weights = cached_weights;
+  nam::lstm::LSTM cached(
+    in_channels, out_channels, num_layers, input_size, hidden_size, cached_weights, expected_sample_rate);
+  nam::lstm::LSTM fresh(
+    in_channels, out_channels, num_layers, input_size, hidden_size, fresh_weights, expected_sample_rate);
+
+  cached.Reset(expected_sample_rate, num_frames);
+  fresh.Reset(expected_sample_rate, num_frames);
+
+  std::vector<NAM_SAMPLE> dirty_input(num_frames, 0.75f);
+  std::vector<NAM_SAMPLE> dirty_output(num_frames);
+  NAM_SAMPLE* dirty_input_ptr = dirty_input.data();
+  NAM_SAMPLE* dirty_output_ptr = dirty_output.data();
+  for (int block = 0; block < 8; block++)
+    cached.process(&dirty_input_ptr, &dirty_output_ptr, num_frames);
+
+  cached.Reset(expected_sample_rate, num_frames);
+
+  std::vector<NAM_SAMPLE> probe_input(num_frames, 0.1f);
+  std::vector<NAM_SAMPLE> cached_output(num_frames);
+  std::vector<NAM_SAMPLE> fresh_output(num_frames);
+  NAM_SAMPLE* probe_input_ptr = probe_input.data();
+  NAM_SAMPLE* cached_output_ptr = cached_output.data();
+  NAM_SAMPLE* fresh_output_ptr = fresh_output.data();
+  cached.process(&probe_input_ptr, &cached_output_ptr, num_frames);
+  fresh.process(&probe_input_ptr, &fresh_output_ptr, num_frames);
+
+  for (int i = 0; i < num_frames; i++)
+    assert(std::abs(cached_output[i] - fresh_output[i]) < 1e-6);
+}
+
 // Test multiple process() calls (state persistence)
 void test_lstm_multiple_calls()
 {

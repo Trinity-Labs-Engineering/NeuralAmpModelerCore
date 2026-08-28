@@ -481,6 +481,41 @@ void test_container_reports_missing_active_submodel_metadata()
   assert(!dsp->HasLoudness());
 }
 
+void test_container_reset_clears_cached_wavenet_history()
+{
+  const std::filesystem::path path("example_models/slimmable_container.nam");
+  auto cached = nam::get_dsp(path);
+  auto fresh = nam::get_dsp(path);
+  const double sample_rate = 48000.0;
+  const int buffer_size = 64;
+
+  cached->Reset(sample_rate, buffer_size);
+  fresh->Reset(sample_rate, buffer_size);
+
+  std::vector<NAM_SAMPLE> dirty_input(buffer_size, (NAM_SAMPLE)0.75);
+  std::vector<NAM_SAMPLE> dirty_output(buffer_size);
+  NAM_SAMPLE* dirty_input_ptr = dirty_input.data();
+  NAM_SAMPLE* dirty_output_ptr = dirty_output.data();
+  for (int block = 0; block < 8; block++)
+    cached->process(&dirty_input_ptr, &dirty_output_ptr, buffer_size);
+
+  // This is the cached-model path used by Guitarix. It must clear the active
+  // WaveNet's convolution history without requiring a prewarm pass.
+  cached->Reset(sample_rate, buffer_size);
+
+  std::vector<NAM_SAMPLE> probe_input(buffer_size, (NAM_SAMPLE)0.1);
+  std::vector<NAM_SAMPLE> cached_output(buffer_size);
+  std::vector<NAM_SAMPLE> fresh_output(buffer_size);
+  NAM_SAMPLE* probe_input_ptr = probe_input.data();
+  NAM_SAMPLE* cached_output_ptr = cached_output.data();
+  NAM_SAMPLE* fresh_output_ptr = fresh_output.data();
+  cached->process(&probe_input_ptr, &cached_output_ptr, buffer_size);
+  fresh->process(&probe_input_ptr, &fresh_output_ptr, buffer_size);
+
+  for (int i = 0; i < buffer_size; i++)
+    assert(std::abs(cached_output[i] - fresh_output[i]) < 1e-6);
+}
+
 void test_container_switch_resets_before_activation()
 {
   CountingDSP* small = nullptr;
