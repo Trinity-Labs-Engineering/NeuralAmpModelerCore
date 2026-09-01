@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <iterator>
 #include <memory>
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -33,6 +34,25 @@
 
 namespace nam
 {
+/// \brief Concrete implementation selected by the NAM model factory.
+///
+/// This is intentionally a small POD value so hosts can cache it outside the
+/// real-time path without RTTI, allocation, or model-file shape inference.
+enum class RuntimeDSPClass : std::uint8_t
+{
+  None = 0,
+  Generic = 1,
+  A2Fast3 = 2,
+  A2Fast8 = 3,
+};
+
+struct RuntimeDSPInfo
+{
+  RuntimeDSPClass runtime_class = RuntimeDSPClass::Generic;
+  int active_submodel_index = -1;
+  bool is_container = false;
+};
+
 namespace wavenet
 {
 /// Forward declaration to allow WaveNet to access protected members of DSP
@@ -82,6 +102,12 @@ public:
   /// \brief Get the expected sample rate
   /// \return Expected sample rate in Hz (-1.0 if unknown)
   double GetExpectedSampleRate() const { return mExpectedSampleRate; };
+
+  /// \brief Report the concrete implementation selected by the model factory.
+  ///
+  /// Hosts should cache this result off the audio thread. Container models
+  /// override it to report the currently selected child.
+  virtual RuntimeDSPInfo GetRuntimeDSPInfo() const noexcept { return RuntimeDSPInfo{}; }
 
   /// \brief Get the number of input channels
   /// \return Number of input channels

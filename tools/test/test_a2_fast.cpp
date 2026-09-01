@@ -238,12 +238,19 @@ void test_matches_generic(int channels)
   auto fast_cfg = nam::wavenet::a2_fast::create_a2_fast_config(cfg, 48000.0);
   std::vector<float> w_fast = weights;
   auto fast_dsp = fast_cfg->create(std::move(w_fast), 48000.0);
+  const auto fast_runtime = fast_dsp->GetRuntimeDSPInfo();
+  assert(
+    fast_runtime.runtime_class
+    == (channels == 3 ? nam::RuntimeDSPClass::A2Fast3 : nam::RuntimeDSPClass::A2Fast8));
+  assert(!fast_runtime.is_container);
+  assert(fast_runtime.active_submodel_index == -1);
 
   // Generic path: call parse_config_json directly so the dispatcher's A2 shortcut
   // doesn't kick in. This gives us the reference WaveNet against the same config.
   auto generic_cfg = nam::wavenet::parse_config_json(cfg, 48000.0);
   std::vector<float> w_gen = weights;
   auto generic_dsp = generic_cfg.create(std::move(w_gen), 48000.0);
+  assert(generic_dsp->GetRuntimeDSPInfo().runtime_class == nam::RuntimeDSPClass::Generic);
 
   // Exercise with two block sizes to catch any off-by-one in the ring-buffer rewind.
   const int total = 2048;

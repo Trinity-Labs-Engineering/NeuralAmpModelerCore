@@ -171,14 +171,23 @@ void test_container_slimmable_selects_submodel()
 
   auto* slimmable = dynamic_cast<nam::SlimmableModel*>(dsp.get());
   assert(slimmable != nullptr);
+  auto runtime = dsp->GetRuntimeDSPInfo();
+  assert(runtime.is_container);
+  assert(runtime.active_submodel_index == 2);
 
   // Process at minimum size (selects first submodel)
   slimmable->SetSlimmableSize(0.0);
+  runtime = dsp->GetRuntimeDSPInfo();
+  assert(runtime.is_container);
+  assert(runtime.active_submodel_index == 0);
   out_ptr = out_small.data();
   dsp->process(&in_ptr, &out_ptr, buffer_size);
 
   // Process at maximum size (selects last submodel)
   slimmable->SetSlimmableSize(1.0);
+  runtime = dsp->GetRuntimeDSPInfo();
+  assert(runtime.is_container);
+  assert(runtime.active_submodel_index == 2);
   out_ptr = out_large.data();
   dsp->process(&in_ptr, &out_ptr, buffer_size);
 

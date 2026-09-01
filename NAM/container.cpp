@@ -97,6 +97,15 @@ void ContainerModel::prewarm()
   _submodels[active_index].model->prewarm();
 }
 
+RuntimeDSPInfo ContainerModel::GetRuntimeDSPInfo() const noexcept
+{
+  const size_t active_index = _active_index.load(std::memory_order_acquire);
+  RuntimeDSPInfo info = _submodels[active_index].model->GetRuntimeDSPInfo();
+  info.active_submodel_index = static_cast<int>(active_index);
+  info.is_container = true;
+  return info;
+}
+
 void ContainerModel::Reset(const double sampleRate, const int maxBufferSize)
 {
   std::lock_guard<std::mutex> lock(_slim_set_mutex);

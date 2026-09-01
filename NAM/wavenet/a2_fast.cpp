@@ -66,6 +66,12 @@ public:
   ~A2FastModel() override = default;
 
   void process(NAM_SAMPLE** input, NAM_SAMPLE** output, int num_frames) override;
+  RuntimeDSPInfo GetRuntimeDSPInfo() const noexcept override
+  {
+    RuntimeDSPInfo info;
+    info.runtime_class = Channels == 3 ? RuntimeDSPClass::A2Fast3 : RuntimeDSPClass::A2Fast8;
+    return info;
+  }
 
 protected:
   void SetMaxBufferSize(int maxBufferSize) override;
@@ -327,8 +333,9 @@ void A2FastModel<Channels>::SetMaxBufferSize(int maxBufferSize)
 
 // -----------------------------------------------------------------------------
 // Ring-write helpers.
-//   Mode 1: pow2 + tail mirror. Constant-time per block (one short memcpy
-//   into the ring, one mirror refresh).
+//   Mode 1: pow2 + tail mirror. Constant-time per block (one short memcpy into
+//   the ring, one current-block mirror refresh). The mirror is allocated for
+//   the maximum block but only the current read width has to be refreshed.
 //   Mode 0: linear with periodic memmove rewind. When write_pos nears the
 //   end of history, memmove the trailing max_lookback cols back to offset 0
 //   and reset write_pos. That memmove is the jitter spike we're measuring.
@@ -337,7 +344,6 @@ template <int Channels>
 void A2FastModel<Channels>::_ring_write(Layer& L, int num_frames)
 {
   #if NAM_A2_RING_MODE == 1
-  const int mbs = GetMaxBufferSize();
   float* const hist = L.history.data();
   const float* const src = _layer_in.data();
   const int wp = L.write_pos;
@@ -349,7 +355,8 @@ void A2FastModel<Channels>::_ring_write(Layer& L, int num_frames)
                 static_cast<size_t>(num_frames - first) * Channels * sizeof(float));
   }
   std::memcpy(
-    hist + static_cast<size_t>(L.pow2_size) * Channels, hist, static_cast<size_t>(mbs) * Channels * sizeof(float));
+    hist + static_cast<size_t>(L.pow2_size) * Channels, hist,
+    static_cast<size_t>(num_frames) * Channels * sizeof(float));
   L.write_pos = (wp + num_frames) & L.pow2_mask;
   #else
   if (L.write_pos + num_frames > L.history_cols)
@@ -369,7 +376,6 @@ template <int Channels>
 void A2FastModel<Channels>::_head_ring_write(int num_frames)
 {
   #if NAM_A2_RING_MODE == 1
-  const int mbs = GetMaxBufferSize();
   float* const hist = _head_history.data();
   const float* const src = _head_sum.data();
   const int wp = _head_write_pos;
@@ -381,7 +387,8 @@ void A2FastModel<Channels>::_head_ring_write(int num_frames)
                 static_cast<size_t>(num_frames - first) * Channels * sizeof(float));
   }
   std::memcpy(
-    hist + static_cast<size_t>(_head_pow2_size) * Channels, hist, static_cast<size_t>(mbs) * Channels * sizeof(float));
+    hist + static_cast<size_t>(_head_pow2_size) * Channels, hist,
+    static_cast<size_t>(num_frames) * Channels * sizeof(float));
   _head_write_pos = (wp + num_frames) & _head_pow2_mask;
   #else
   const int keep = kHeadKernelSize - 1;

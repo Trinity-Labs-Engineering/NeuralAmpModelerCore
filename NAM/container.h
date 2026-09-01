@@ -38,6 +38,7 @@ public:
   void prewarm() override;
   void Reset(const double sampleRate, const int maxBufferSize) override;
   void SetSlimmableSize(const double val) override;
+  RuntimeDSPInfo GetRuntimeDSPInfo() const noexcept override;
   double GetInputLevel() const override;
   double GetLoudness() const override;
   double GetOutputLevel() const override;
