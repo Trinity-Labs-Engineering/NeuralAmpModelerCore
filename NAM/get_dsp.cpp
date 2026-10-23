@@ -1,3 +1,4 @@
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <mutex>
@@ -10,6 +11,7 @@
 #include "json.hpp"
 #include "get_dsp.h"
 #include "model_config.h"
+#include "container.h"
 
 namespace nam
 {
@@ -153,6 +155,9 @@ std::unique_ptr<DSP> get_dsp(const nlohmann::json& config)
 namespace
 {
 
+std::unique_ptr<DSP> get_dsp_selected(dspData& conf, PrewarmMode prewarm_mode,
+                                    std::optional<double> slimmable_size);
+
 void parse_dsp_data(const nlohmann::json& config, dspData& returnedConfig)
 {
   returnedConfig.version = config["version"].get<std::string>();
@@ -182,6 +187,25 @@ std::unique_ptr<DSP> get_dsp(const nlohmann::json& config, const PrewarmMode pre
   dspData temp;
   parse_dsp_data(config, temp);
   return get_dsp(temp, prewarm_mode);
+}
+
+std::unique_ptr<DSP> get_dsp(const std::filesystem::path config_filename, const PrewarmMode prewarm_mode,
+                            const double slimmable_size)
+{
+  std::ifstream input(config_filename);
+  if (!input)
+    throw std::runtime_error("Config file cannot be opened!");
+  nlohmann::json config;
+  input >> config;
+  return get_dsp(config, prewarm_mode, slimmable_size);
+}
+
+std::unique_ptr<DSP> get_dsp(const nlohmann::json& config, const PrewarmMode prewarm_mode,
+                            const double slimmable_size)
+{
+  dspData temp;
+  parse_dsp_data(config, temp);
+  return get_dsp_selected(temp, prewarm_mode, slimmable_size);
 }
 
 std::unique_ptr<DSP> get_dsp(const std::filesystem::path config_filename, dspData& returnedConfig)
@@ -261,6 +285,15 @@ std::unique_ptr<DSP> get_dsp(dspData& conf)
 
 std::unique_ptr<DSP> get_dsp(dspData& conf, const PrewarmMode prewarm_mode)
 {
+  return get_dsp_selected(conf, prewarm_mode, std::nullopt);
+}
+
+namespace
+{
+
+std::unique_ptr<DSP> get_dsp_selected(dspData& conf, const PrewarmMode prewarm_mode,
+                                    const std::optional<double> slimmable_size)
+{
   verify_config_version(conf.version);
 
   // Extract metadata from JSON
@@ -281,9 +314,25 @@ std::unique_ptr<DSP> get_dsp(dspData& conf, const PrewarmMode prewarm_mode)
   }
 
   auto model_config = ConfigParserRegistry::instance().parse(conf.architecture, conf.config, conf.expected_sample_rate);
-  return create_dsp(std::move(model_config), std::move(conf.weights), metadata,
-                    prewarm_mode == PrewarmMode::PREWARM);
+  if (slimmable_size)
+  {
+    if (!std::isfinite(*slimmable_size) || *slimmable_size < 0.0 || *slimmable_size > 1.0)
+      throw std::runtime_error("Slimmable size must be finite and between zero and one");
+    if (auto* container_config = dynamic_cast<container::ContainerConfig*>(model_config.get()))
+      container_config->selected_size = slimmable_size;
+  }
+  auto out = create_dsp(std::move(model_config), std::move(conf.weights), metadata, false);
+  if (slimmable_size)
+  {
+    if (auto* slimmable = dynamic_cast<SlimmableModel*>(out.get()))
+      slimmable->SetSlimmableSize(*slimmable_size);
+  }
+  if (prewarm_mode == PrewarmMode::PREWARM)
+    out->prewarm();
+  return out;
 }
+
+} // anonymous namespace
 
 double get_sample_rate_from_nam_file(const nlohmann::json& j)
 {

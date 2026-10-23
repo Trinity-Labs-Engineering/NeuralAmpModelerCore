@@ -83,6 +83,11 @@ std::unique_ptr<DSP> get_dsp(const std::filesystem::path config_filename);
 /// \brief Get NAM from a file with explicit prewarm behavior.
 std::unique_ptr<DSP> get_dsp(const std::filesystem::path config_filename, PrewarmMode prewarm_mode);
 
+/// \brief Load for a size-keyed host cache, constructing only the selected
+/// SlimmableContainer child. Changing to another child requires reloading.
+std::unique_ptr<DSP> get_dsp(const std::filesystem::path config_filename, PrewarmMode prewarm_mode,
+                           double slimmable_size);
+
 /// \brief Get NAM from a provided configuration struct
 /// \param conf DSP data structure containing model configuration and weights
 /// \return Unique pointer to a DSP object
@@ -112,6 +117,7 @@ std::unique_ptr<DSP> get_dsp(const nlohmann::json& config);
 
 /// \brief Get NAM from JSON with explicit prewarm behavior.
 std::unique_ptr<DSP> get_dsp(const nlohmann::json& config, PrewarmMode prewarm_mode);
+std::unique_ptr<DSP> get_dsp(const nlohmann::json& config, PrewarmMode prewarm_mode, double slimmable_size);
 
 /// \brief Get sample rate from a .nam file
 /// \param j JSON object from the .nam file

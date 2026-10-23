@@ -311,6 +311,8 @@ int main()
   test_container::test_container_reports_missing_active_submodel_metadata();
   test_container::test_container_reset_clears_cached_wavenet_history();
   test_container::test_container_switch_resets_before_activation();
+  test_container::test_container_selected_only_constructs_one_child();
+  test_container::test_container_bounded_host_processing_matches_large_graph();
 
   // Render --slim tests
   test_render_slim::test_slim_changes_output();

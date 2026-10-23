@@ -32,7 +32,8 @@ public:
   /// \brief Constructor
   /// \param submodels Vector of submodels sorted by max_value ascending
   /// \param expected_sample_rate Expected sample rate in Hz
-  ContainerModel(std::vector<Submodel> submodels, const double expected_sample_rate);
+  ContainerModel(std::vector<Submodel> submodels, const double expected_sample_rate,
+                 std::optional<size_t> selected_index = std::nullopt);
 
   void process(NAM_SAMPLE** input, NAM_SAMPLE** output, const int num_frames) override;
   void prewarm() override;
@@ -63,6 +64,9 @@ struct ContainerConfig : public ModelConfig
 {
   nlohmann::json raw_config;
   double sample_rate;
+  // A host whose cache key includes size can retain just one child. Missing
+  // children are not switchable; changing the selected child requires reload.
+  std::optional<double> selected_size;
 
   std::unique_ptr<DSP> create(std::vector<float> weights, double sampleRate) override;
 };

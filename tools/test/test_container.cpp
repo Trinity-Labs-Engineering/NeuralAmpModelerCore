@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "json.hpp"
+#include "allocation_tracking.h"
 
 #include "NAM/container.h"
 #include "NAM/get_dsp.h"
@@ -542,6 +543,118 @@ void test_container_switch_resets_before_activation()
   assert(small->reset_count == 1);
   assert(value_during_reset == large->process_value);
   assert(process_one_sample(dsp.get()) == small->process_value);
+}
+
+int selected_model_constructions = 0;
+
+class SelectedCountingConfig : public nam::ModelConfig
+{
+public:
+  double value;
+  explicit SelectedCountingConfig(double value) : value(value) {}
+  std::unique_ptr<nam::DSP> create(std::vector<float>, double) override
+  {
+    ++selected_model_constructions;
+    return std::make_unique<CountingDSP>((NAM_SAMPLE)value);
+  }
+};
+
+void test_container_selected_only_constructs_one_child()
+{
+  auto& registry = nam::ConfigParserRegistry::instance();
+  if (!registry.has("SelectedCountingTest"))
+    registry.registerParser("SelectedCountingTest", [](const nlohmann::json& config, double) {
+      return std::make_unique<SelectedCountingConfig>(config.at("value").get<double>());
+    });
+
+  auto child = [](double value) {
+    return nlohmann::json{{"version", "0.7.0"}, {"architecture", "SelectedCountingTest"},
+                          {"config", {{"value", value}}}, {"weights", nlohmann::json::array()},
+                          {"sample_rate", 48000}, {"metadata", {{"input_level_dbu", value + 10.0}}}};
+  };
+  nlohmann::json config = {{"version", "0.7.0"}, {"architecture", "SlimmableContainer"},
+    {"config", {{"submodels", nlohmann::json::array({
+      {{"max_value", 0.5}, {"model", child(1.0)}},
+      {{"max_value", 1.0}, {"model", child(2.0)}}})}}},
+    {"weights", nlohmann::json::array()}, {"sample_rate", 48000}};
+
+  selected_model_constructions = 0;
+  auto small = nam::get_dsp(config, nam::PrewarmMode::SKIP, 0.49);
+  assert(selected_model_constructions == 1);
+  assert(small->GetRuntimeDSPInfo().active_submodel_index == 0);
+  assert(small->GetInputLevel() == 11.0);
+  assert(process_one_sample(small.get()) == (NAM_SAMPLE)1.0);
+  auto* slimmable = dynamic_cast<nam::SlimmableModel*>(small.get());
+  slimmable->SetSlimmableSize(0.1); // Same selected child remains valid.
+  bool threw = false;
+  try { slimmable->SetSlimmableSize(0.5); }
+  catch (const std::runtime_error&) { threw = true; }
+  assert(threw && selected_model_constructions == 1);
+  assert(process_one_sample(small.get()) == (NAM_SAMPLE)1.0);
+
+  auto large = nam::get_dsp(config, nam::PrewarmMode::SKIP, 0.5);
+  assert(selected_model_constructions == 2);
+  assert(large->GetRuntimeDSPInfo().active_submodel_index == 1);
+  assert(large->GetInputLevel() == 12.0);
+  config["metadata"]["input_level_dbu"] = 20.0;
+  auto overridden = nam::get_dsp(config, nam::PrewarmMode::SKIP, 0.0);
+  assert(overridden->GetInputLevel() == 20.0);
+
+  // The original API keeps dynamically switchable containers for other hosts.
+  selected_model_constructions = 0;
+  auto dynamic = nam::get_dsp(config, nam::PrewarmMode::SKIP);
+  assert(selected_model_constructions == 2);
+  dynamic_cast<nam::SlimmableModel*>(dynamic.get())->SetSlimmableSize(0.0);
+  assert(process_one_sample(dynamic.get()) == (NAM_SAMPLE)1.0);
+  dynamic_cast<nam::SlimmableModel*>(dynamic.get())->SetSlimmableSize(1.0);
+  assert(process_one_sample(dynamic.get()) == (NAM_SAMPLE)2.0);
+}
+
+void test_container_bounded_host_processing_matches_large_graph()
+{
+  constexpr int model_block_frames = 256;
+  const std::filesystem::path path("example_models/slimmable_container.nam");
+  for (const double size : {0.0, 1.0})
+  {
+    auto large = nam::get_dsp(path, nam::PrewarmMode::SKIP, size);
+    auto bounded = nam::get_dsp(path, nam::PrewarmMode::SKIP, size);
+    large->Reset(48000.0, 32769);
+    bounded->Reset(48000.0, model_block_frames);
+    // Include JACK-sized, exact-boundary, odd, and resampled-size callbacks.
+    for (const int count : {1, 32, 256, 257, 8192, 32769, 17})
+    {
+      std::vector<NAM_SAMPLE> input(count), expected(count), actual(count + 2, (NAM_SAMPLE)123.0);
+      for (int i = 0; i < count; ++i) input[i] = (NAM_SAMPLE)(0.1 * std::sin(i * 0.37));
+      NAM_SAMPLE* in = input.data();
+      NAM_SAMPLE* out = expected.data();
+      // Compare allocation behavior with the unchunked graph as well as
+      // samples. Some existing architectures (e.g. LSTM hidden-state copies)
+      // allocate internally; bounded processing must not add any allocations.
+      allocation_tracking::g_allocation_count = 0;
+      allocation_tracking::g_deallocation_count = 0;
+      allocation_tracking::g_tracking_enabled = true;
+      large->process(&in, &out, count);
+      allocation_tracking::g_tracking_enabled = false;
+      const int allocations = allocation_tracking::g_allocation_count;
+      const int deallocations = allocation_tracking::g_deallocation_count;
+      const std::string allocation_test_name = "bounded host blocks: size=" + std::to_string(size)
+        + " count=" + std::to_string(count);
+      allocation_tracking::run_allocation_test(nullptr, [&]() {
+        for (int offset = 0; offset < count; offset += model_block_frames)
+        {
+          NAM_SAMPLE* chunk_input = input.data() + offset;
+          NAM_SAMPLE* chunk_output = actual.data() + 1 + offset;
+          bounded->process(&chunk_input, &chunk_output, std::min(model_block_frames, count - offset));
+        }
+      }, nullptr, allocations, deallocations, allocation_test_name.c_str());
+      assert(actual.front() == (NAM_SAMPLE)123.0 && actual.back() == (NAM_SAMPLE)123.0);
+      for (int i = 0; i < count; ++i)
+      {
+        assert(std::isfinite(actual[i + 1]));
+        assert(std::abs(actual[i + 1] - expected[i]) < 1.0e-5);
+      }
+    }
+  }
 }
 
 } // namespace test_container
