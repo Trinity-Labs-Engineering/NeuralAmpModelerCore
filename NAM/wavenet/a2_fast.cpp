@@ -24,6 +24,9 @@
   #include <vector>
 
   #include <Eigen/Dense>
+  #if defined(__aarch64__)
+    #include <arm_neon.h>
+  #endif
 
   #include "../dsp.h"
 
@@ -36,6 +39,50 @@ namespace a2_fast
 
 namespace
 {
+
+#if defined(__aarch64__)
+// Fixed 8x8 products avoid Eigen's panel packing on every convolution tap.
+// Four frames share each weight load; the channel reduction remains ordered
+// and each completed product is added to the destination separately.
+inline void multiply_add_8(float* dst, const float* weights, const float* input, int frames)
+{
+  int f = 0;
+  for (; f + 4 <= frames; f += 4)
+  {
+    float32x4_t lo[4], hi[4];
+    for (int j = 0; j < 4; ++j)
+      lo[j] = hi[j] = vdupq_n_f32(0);
+    for (int c = 0; c < 8; ++c)
+    {
+      const auto wl = vld1q_f32(weights + c * 8);
+      const auto wh = vld1q_f32(weights + c * 8 + 4);
+      for (int j = 0; j < 4; ++j)
+      {
+        lo[j] = vfmaq_n_f32(lo[j], wl, input[(f + j) * 8 + c]);
+        hi[j] = vfmaq_n_f32(hi[j], wh, input[(f + j) * 8 + c]);
+      }
+    }
+    for (int j = 0; j < 4; ++j)
+    {
+      float* out = dst + (f + j) * 8;
+      vst1q_f32(out, vaddq_f32(vld1q_f32(out), lo[j]));
+      vst1q_f32(out + 4, vaddq_f32(vld1q_f32(out + 4), hi[j]));
+    }
+  }
+  for (; f < frames; ++f)
+  {
+    float32x4_t lo = vdupq_n_f32(0), hi = lo;
+    for (int c = 0; c < 8; ++c)
+    {
+      lo = vfmaq_n_f32(lo, vld1q_f32(weights + c * 8), input[f * 8 + c]);
+      hi = vfmaq_n_f32(hi, vld1q_f32(weights + c * 8 + 4), input[f * 8 + c]);
+    }
+    float* out = dst + f * 8;
+    vst1q_f32(out, vaddq_f32(vld1q_f32(out), lo));
+    vst1q_f32(out + 4, vaddq_f32(vld1q_f32(out + 4), hi));
+  }
+}
+#endif
 
 // =============================================================================
 // A2FastModel<Channels>
@@ -333,9 +380,8 @@ void A2FastModel<Channels>::SetMaxBufferSize(int maxBufferSize)
 
 // -----------------------------------------------------------------------------
 // Ring-write helpers.
-//   Mode 1: pow2 + tail mirror. Constant-time per block (one short memcpy into
-//   the ring, one current-block mirror refresh). The mirror is allocated for
-//   the maximum block but only the current read width has to be refreshed.
+//   Mode 1: pow2 + tail mirror. Bounded copies of the current input block;
+//   refresh only mirror columns that were changed by those writes.
 //   Mode 0: linear with periodic memmove rewind. When write_pos nears the
 //   end of history, memmove the trailing max_lookback cols back to offset 0
 //   and reset write_pos. That memmove is the jitter spike we're measuring.
@@ -354,9 +400,16 @@ void A2FastModel<Channels>::_ring_write(Layer& L, int num_frames)
     std::memcpy(hist, src + static_cast<size_t>(first) * Channels,
                 static_cast<size_t>(num_frames - first) * Channels * sizeof(float));
   }
-  std::memcpy(
-    hist + static_cast<size_t>(L.pow2_size) * Channels, hist,
-    static_cast<size_t>(num_frames) * Channels * sizeof(float));
+  // Maintain the entire mirror incrementally. Only writes into the first
+  // max-buffer columns can change it; later blocks may have a different size.
+  const int mirror_end = std::min(wp + first, GetMaxBufferSize());
+  if (wp < mirror_end)
+    std::memcpy(hist + static_cast<size_t>(L.pow2_size + wp) * Channels,
+                hist + static_cast<size_t>(wp) * Channels,
+                static_cast<size_t>(mirror_end - wp) * Channels * sizeof(float));
+  if (first < num_frames)
+    std::memcpy(hist + static_cast<size_t>(L.pow2_size) * Channels, hist,
+                static_cast<size_t>(num_frames - first) * Channels * sizeof(float));
   L.write_pos = (wp + num_frames) & L.pow2_mask;
   #else
   if (L.write_pos + num_frames > L.history_cols)
@@ -386,9 +439,16 @@ void A2FastModel<Channels>::_head_ring_write(int num_frames)
     std::memcpy(hist, src + static_cast<size_t>(first) * Channels,
                 static_cast<size_t>(num_frames - first) * Channels * sizeof(float));
   }
-  std::memcpy(
-    hist + static_cast<size_t>(_head_pow2_size) * Channels, hist,
-    static_cast<size_t>(num_frames) * Channels * sizeof(float));
+  // Maintain the entire mirror incrementally. Only writes into the first
+  // max-buffer columns can change it; later blocks may have a different size.
+  const int mirror_end = std::min(wp + first, GetMaxBufferSize());
+  if (wp < mirror_end)
+    std::memcpy(hist + static_cast<size_t>(_head_pow2_size + wp) * Channels,
+                hist + static_cast<size_t>(wp) * Channels,
+                static_cast<size_t>(mirror_end - wp) * Channels * sizeof(float));
+  if (first < num_frames)
+    std::memcpy(hist + static_cast<size_t>(_head_pow2_size) * Channels, hist,
+                static_cast<size_t>(num_frames - first) * Channels * sizeof(float));
   _head_write_pos = (wp + num_frames) & _head_pow2_mask;
   #else
   const int keep = kHeadKernelSize - 1;
@@ -560,9 +620,7 @@ void A2FastModel<Channels>::_layer_forward_k(Layer& L, const float* cond, int nu
   }
   else
   {
-    // Use Eigen's tuned 8x8 × 8xN GEMM for the whole block at once. Unlike a
-    // small-tile version, this hits Eigen's actual GEMM kernel (tuned for
-    // inner dimensions of ~64) rather than its tiny-matrix fallback path.
+    // Fixed 8x8 kernels on AArch64; Eigen GEMM on other platforms.
     //
     // Compile-time improvements over the generic WaveNet path:
     //   - Channels and Bottleneck are template constants (no dynamic shape).
@@ -596,7 +654,11 @@ void A2FastModel<Channels>::_layer_forward_k(Layer& L, const float* cond, int nu
       const int tap_base = tap_base_phys(K - 1 - k);
       Eigen::Map<const MatCC> W(&L.conv_w[static_cast<size_t>(k) * Channels * Channels]);
       Eigen::Map<const MatCDyn> input_block(&L.history[static_cast<size_t>(tap_base) * Channels], Channels, num_frames);
+      #if defined(__aarch64__)
+      multiply_add_8(ztile.data(), W.data(), input_block.data(), num_frames);
+      #else
       ztile.noalias() += W * input_block;
+      #endif
     }
 
     // Post-conv: bias, mixin, LeakyReLU, head_sum, 1x1 residual — all block ops.
@@ -604,7 +666,11 @@ void A2FastModel<Channels>::_layer_forward_k(Layer& L, const float* cond, int nu
     ztile.noalias() += mixin_vec * cond_row; // rank-1 outer product
     ztile = (ztile.array() < 0.0f).select(ztile.array() * kLeakySlope, ztile.array());
     hsum_block += ztile;
-    lin_block.noalias() += l1x1_mat * ztile; // 8x8 × 8xN GEMM
+    #if defined(__aarch64__)
+    multiply_add_8(lin_block.data(), l1x1_mat.data(), ztile.data(), num_frames);
+    #else
+    lin_block.noalias() += l1x1_mat * ztile;
+    #endif
     lin_block.colwise() += l1x1_b_vec;
   }
 }

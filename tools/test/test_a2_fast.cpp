@@ -131,13 +131,15 @@ std::vector<NAM_SAMPLE> make_test_input(int num_frames, double sample_rate)
 std::vector<NAM_SAMPLE> run_dsp(nam::DSP& dsp, const std::vector<NAM_SAMPLE>& input, int block_size)
 {
   // Reset also prewarms.
-  dsp.Reset(48000.0, block_size);
+  dsp.Reset(48000.0, block_size > 0 ? block_size : 256);
   std::vector<NAM_SAMPLE> out(input.size(), static_cast<NAM_SAMPLE>(0));
   int pos = 0;
   const int total = static_cast<int>(input.size());
   while (pos < total)
   {
-    const int n = std::min(block_size, total - pos);
+    // Zero selects changing sizes within one pre-sized ring, including tails.
+    const int next = block_size > 0 ? block_size : 1 + (pos * 17 + 31) % 256;
+    const int n = std::min(next, total - pos);
     const NAM_SAMPLE* in_ptr = input.data() + pos;
     NAM_SAMPLE* out_ptr = out.data() + pos;
     const NAM_SAMPLE* in_arr[] = {in_ptr};
@@ -252,10 +254,10 @@ void test_matches_generic(int channels)
   auto generic_dsp = generic_cfg.create(std::move(w_gen), 48000.0);
   assert(generic_dsp->GetRuntimeDSPInfo().runtime_class == nam::RuntimeDSPClass::Generic);
 
-  // Exercise with two block sizes to catch any off-by-one in the ring-buffer rewind.
-  const int total = 2048;
+  // Exercise full tiles, tails and repeated ring wraps at the 32-frame target.
+  const int total = 16384;
   const auto input = make_test_input(total, 48000.0);
-  for (int block : {64, 256})
+  for (int block : {0, 1, 3, 31, 32, 33, 64, 256})
   {
     const auto out_generic = run_dsp(*generic_dsp, input, block);
     const auto out_fast = run_dsp(*fast_dsp, input, block);
@@ -309,7 +311,7 @@ void test_process_realtime_safe(int channels)
     fast_dsp->process(const_cast<NAM_SAMPLE**>(in_arr), out_arr, max_buffer);
   }
 
-  for (int block : {1, 32, 64, 128, 256})
+  for (int block : {1, 3, 31, 32, 33, 64, 128, 256})
   {
     std::string test_name = "A2FastModel<" + std::to_string(channels) + ">::process block=" + std::to_string(block);
     allocation_tracking::run_allocation_test_no_allocations(
