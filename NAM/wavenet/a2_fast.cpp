@@ -9,6 +9,7 @@
   #endif
 
   #include "a2_fast.h"
+  #include "a2_planar.h"
 
   #include <algorithm>
   #include <array>
@@ -42,11 +43,42 @@ namespace
 
 #if defined(__aarch64__)
 // Fixed 8x8 products avoid Eigen's panel packing on every convolution tap.
-// Four frames share each weight load; the channel reduction remains ordered
+// Eight frames share each weight load; the channel reduction remains ordered
 // and each completed product is added to the destination separately.
 inline void multiply_add_8(float* dst, const float* weights, const float* input, int frames)
 {
   int f = 0;
+  for (; f + 8 <= frames; f += 8)
+  {
+    float32x4_t lo[8], hi[8];
+    for (int j = 0; j < 8; ++j)
+      lo[j] = hi[j] = vdupq_n_f32(0);
+    for (int base = 0; base < 8; base += 4)
+    {
+      float32x4_t x[8];
+      for (int j = 0; j < 8; ++j)
+        x[j] = vld1q_f32(input + (f + j) * 8 + base);
+      auto column = [&]<int lane>() {
+        const float* w = weights + (base + lane) * 8;
+        const float32x4_t wl = vld1q_f32(w), wh = vld1q_f32(w + 4);
+        for (int j = 0; j < 8; ++j)
+        {
+          lo[j] = vfmaq_laneq_f32(lo[j], wl, x[j], lane);
+          hi[j] = vfmaq_laneq_f32(hi[j], wh, x[j], lane);
+        }
+      };
+      column.template operator()<0>();
+      column.template operator()<1>();
+      column.template operator()<2>();
+      column.template operator()<3>();
+    }
+    for (int j = 0; j < 8; ++j)
+    {
+      float* out = dst + (f + j) * 8;
+      vst1q_f32(out, vaddq_f32(vld1q_f32(out), lo[j]));
+      vst1q_f32(out + 4, vaddq_f32(vld1q_f32(out + 4), hi[j]));
+    }
+  }
   for (; f + 4 <= frames; f += 4)
   {
     float32x4_t lo[4], hi[4];
@@ -768,7 +800,13 @@ struct A2FastConfig : public ModelConfig
   std::unique_ptr<DSP> create(std::vector<float> weights, double sampleRate) override
   {
     if (channels == 3)
+    {
+#if defined(NAM_A2_PLANAR)
+      return create_a2_planar_nano(weights, sampleRate);
+#else
       return std::make_unique<A2FastModel<3>>(std::move(weights), sampleRate);
+#endif
+    }
     if (channels == 8)
       return std::make_unique<A2FastModel<8>>(std::move(weights), sampleRate);
     throw std::runtime_error("A2FastConfig: unsupported channel count " + std::to_string(channels));
